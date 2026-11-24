@@ -1,0 +1,177 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>suno-grab</title>
+<style>
+  :root {
+    --bg: #14161a; --panel: #1c1f26; --line: #2b3038; --fg: #e6e9ef;
+    --muted: #98a2b3; --accent: #6d8cff; --ok: #45c98a; --err: #ff6b6b;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; background: var(--bg); color: var(--fg); font: 14px/1.6 "Segoe UI", "Microsoft YaHei", system-ui, sans-serif;
+    -webkit-font-smoothing: antialiased;
+  }
+  .wrap { max-width: 860px; margin: 0 auto; padding: 28px 24px 40px; }
+  h1 { font-size: 20px; margin: 0 0 4px; letter-spacing: .3px; }
+  .sub { color: var(--muted); font-size: 12px; margin-bottom: 22px; }
+  .card { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 18px; }
+  label { display: block; font-size: 12px; color: var(--muted); margin: 0 0 6px; }
+  input[type=url] {
+    width: 100%; padding: 11px 13px; border-radius: 9px; border: 1px solid var(--line);
+    background: #0f1115; color: var(--fg); font-size: 14px; outline: none;
+  }
+  input[type=url]:focus { border-color: var(--accent); }
+  .row { display: flex; gap: 12px; align-items: center; margin-top: 14px; flex-wrap: wrap; }
+  .seg { display: inline-flex; border: 1px solid var(--line); border-radius: 9px; overflow: hidden; }
+  .seg button {
+    border: 0; background: #0f1115; color: var(--muted); padding: 9px 16px; cursor: pointer; font-size: 13px;
+  }
+  .seg button.on { background: var(--accent); color: #0b0d10; font-weight: 600; }
+  .seg button:disabled { opacity: .4; cursor: not-allowed; }
+  #go {
+    margin-left: auto; border: 0; border-radius: 9px; padding: 10px 22px; font-size: 14px; font-weight: 600;
+    background: var(--accent); color: #0b0d10; cursor: pointer;
+  }
+  #go:disabled { opacity: .5; cursor: default; }
+  #log {
+    margin-top: 16px; height: 300px; overflow: auto; background: #0f1115; border: 1px solid var(--line);
+    border-radius: 10px; padding: 12px 14px; font: 12.5px/1.7 Consolas, "Cascadia Mono", monospace;
+    color: #cfd6e4; white-space: pre-wrap; word-break: break-all;
+  }
+  #log .ok { color: var(--ok); }
+  #log .err { color: var(--err); }
+  #log .dim { color: var(--muted); }
+  .done { display: none; margin-top: 14px; padding: 14px; border: 1px solid var(--line); border-radius: 10px; background: #0f1115; }
+  .done.show { display: block; }
+  .done .path { font-family: Consolas, monospace; font-size: 12.5px; color: var(--ok); word-break: break-all; }
+  .done .meta { color: var(--muted); font-size: 12px; margin-top: 6px; }
+  .btn2 {
+    margin-top: 10px; border: 1px solid var(--line); background: #171a20; color: var(--fg);
+    border-radius: 8px; padding: 8px 14px; cursor: pointer; font-size: 13px;
+  }
+  .warn { color: #f0b45a; font-size: 12px; margin-top: 10px; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>suno-grab</h1>
+  <div class="sub">把 Suno 歌曲保存为本地音频 · 无头浏览器提取，不碰登录态</div>
+
+  <div class="card">
+    <label for="url">歌曲链接（完整链接或 /s/ 短链都可以）</label>
+    <input id="url" type="url" placeholder="https://suno.com/song/... 或 https://suno.com/s/..." autocomplete="off">
+
+    <div class="row">
+      <div class="seg" id="fmt">
+        <button data-f="mp3" class="on">MP3</button>
+        <button data-f="m4a">原始 m4a</button>
+      </div>
+      <button id="go">开始下载</button>
+    </div>
+    <div class="warn" id="warn" style="display:none"></div>
+
+    <div id="log" class="dim">等待开始…</div>
+
+    <div class="done" id="done">
+      <div class="path" id="path"></div>
+      <div class="meta" id="meta"></div>
+      <button class="btn2" id="reveal">打开所在文件夹</button>
+    </div>
+  </div>
+</div>
+
+<script>
+const $ = (id) => document.getElementById(id);
+let format = 'mp3';
+let busy = false;
+let lastFile = '';
+
+function log(text, cls) {
+  const el = $('log');
+  if (el.classList.contains('dim')) { el.textContent = ''; el.classList.remove('dim'); }
+  const span = document.createElement('div');
+  if (cls) span.className = cls;
+  span.textContent = text;
+  el.appendChild(span);
+  el.scrollTop = el.scrollHeight;
+}
+
+$('fmt').addEventListener('click', (e) => {
+  const b = e.target.closest('button');
+  if (!b || b.disabled || busy) return;
+  format = b.dataset.f;
+  [...$('fmt').children].forEach((x) => x.classList.toggle('on', x === b));
+});
+
+async function boot() {
+  try {
+    const cfg = await (await fetch('/api/config')).json();
+    if (!cfg.ffmpeg) {
+      $('warn').style.display = 'block';
+      $('warn').textContent = '未检测到转码工具。可先导出原始 m4a，或重新解压完整便携包以恢复 MP3。';
+      $('fmt').querySelector('[data-f=mp3]').disabled = true;
+      format = 'm4a';
+      $('fmt').querySelector('[data-f=m4a]').classList.add('on');
+      $('fmt').querySelector('[data-f=mp3]').classList.remove('on');
+    }
+  } catch (e) { /* 忽略 */ }
+}
+
+$('go').addEventListener('click', async () => {
+  const url = $('url').value.trim();
+  if (!url) { $('url').focus(); return; }
+  if (busy) return;
+
+  busy = true;
+  $('go').disabled = true;
+  $('done').classList.remove('show');
+  $('log').textContent = '';
+  log('启动无头浏览器…', 'dim');
+
+  try {
+    const r = await fetch('/api/grab', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ url, format }),
+    });
+    const data = await r.json();
+    if (!data.ok) throw new Error(data.error || '启动失败');
+
+    const es = new EventSource('/api/events?id=' + encodeURIComponent(data.jobId));
+    es.onmessage = (ev) => {
+      const line = JSON.parse(ev.data);
+      log(line, /✗|失败|错误/.test(line) ? 'err' : /✔/.test(line) ? 'ok' : '');
+    };
+    es.addEventListener('done', (ev) => {
+      es.close();
+      const info = JSON.parse(ev.data);
+      busy = false;
+      $('go').disabled = false;
+      if (info.code === 0 && info.result) {
+        lastFile = info.result.file;
+        $('path').textContent = info.result.file;
+        $('meta').textContent = `${info.result.segments} 个分片 · ${info.result.duration}s · ${(info.result.bytes / 1048576).toFixed(2)} MB · ${(info.result.elapsedMs / 1000).toFixed(1)}s`;
+        $('done').classList.add('show');
+      }
+    });
+    es.onerror = () => { es.close(); busy = false; $('go').disabled = false; };
+  } catch (e) {
+    log('✗ ' + e.message, 'err');
+    busy = false;
+    $('go').disabled = false;
+  }
+});
+
+$('reveal').addEventListener('click', async () => {
+  if (!lastFile) return;
+  await fetch('/api/reveal', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ file: lastFile }) });
+});
+
+$('url').addEventListener('keydown', (e) => { if (e.key === 'Enter') $('go').click(); });
+boot();
+</script>
+</body>
+</html>
