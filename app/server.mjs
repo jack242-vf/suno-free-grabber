@@ -1,9 +1,9 @@
 #!/usr/bin/env node
 /**
- * server.mjs — suno-grab 的本地应用外壳（零依赖）
+ * server.mjs — 本地应用界面及下载任务管理
  *
  * 只监听 127.0.0.1，用一个无地址栏的浏览器窗口当界面，
- * 后台直接调用 ../suno-grab.mjs，不重复实现抓取逻辑。
+ * 后台调用命令行入口处理下载与转码。
  *
  * 用法: node app/server.mjs [--open] [--port 9123]
  */
@@ -12,41 +12,25 @@ import http from 'node:http';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import net from 'node:net';
 import { spawn } from 'node:child_process';
-import { createHash } from 'node:crypto';
-import { fileURLToPath } from 'node:url';
+import { createHash, randomUUID } from 'node:crypto';
+import { createInterface } from 'node:readline';
+import metadata from '../package.json' with { type: 'json' };
 import { ROOT, resolveBrowser, resolveFfmpeg } from './paths.mjs';
 
-const __dirname = path.dirname(fileURLToPath(import.meta.url));
-const CLI = path.join(ROOT, 'suno-grab.mjs');
-const UI = path.join(__dirname, 'ui.html');
+const CLI = path.join(ROOT, 'suno-free-grabber.mjs');
+const UI = new URL('./ui.html', import.meta.url);
 
 const argv = process.argv.slice(2);
-const flag = (n) => argv.includes(n);
-const valOf = (n) => { const i = argv.indexOf(n); return i >= 0 ? argv[i + 1] : null; };
-
-const OPEN = flag('--open') && !flag('--no-open');
-const FIXED_PORT = valOf('--port') ? Number(valOf('--port')) : null;
+const OPEN = argv.includes('--open') && !argv.includes('--no-open');
+const portOption = argv.indexOf('--port');
+const PORT = portOption === -1 ? 0 : Number(argv[portOption + 1]);
+if (!Number.isInteger(PORT) || PORT < 0 || PORT > 65535) {
+  console.error('启动失败：--port 需要 0–65535 之间的整数。');
+  process.exit(2);
+}
 const DOWNLOADS = path.join(ROOT, 'downloads');
 fs.mkdirSync(DOWNLOADS, { recursive: true });
-
-/* ------------------------------ 工具函数 ------------------------------ */
-
-function portFree(port) {
-  return new Promise((resolve) => {
-    const s = net.connect(port, '127.0.0.1');
-    const done = (v) => { try { s.destroy(); } catch {} resolve(v); };
-    s.on('connect', () => done(false));
-    s.on('error', () => done(true));
-    s.setTimeout(400, () => done(true));
-  });
-}
-
-async function pickPort(start = 9120) {
-  for (let p = start; p < start + 200; p++) if (await portFree(p)) return p;
-  throw new Error('找不到空闲端口');
-}
 
 /* -------------------------------- 任务管理 ------------------------------- */
 
@@ -58,7 +42,7 @@ function emit(job, line) {
 }
 
 function runJob(input, format) {
-  const id = Math.random().toString(36).slice(2, 10);
+  const id = randomUUID();
   const job = { id, lines: [], listeners: new Set(), done: false, code: null, result: null };
   jobs.set(id, job);
 
@@ -70,29 +54,35 @@ function runJob(input, format) {
   }
 
   const child = spawn(process.execPath, args, { cwd: DOWNLOADS, windowsHide: true });
-  let out = '';
-  // --json 模式下 stdout 只有 JSON，日志都在 stderr
-  child.stdout.on('data', (b) => { out += b.toString('utf8'); });
-  child.stderr.on('data', (b) => {
-    for (const raw of b.toString('utf8').split(/\r?\n/)) {
-      const line = raw.trimEnd();
-      if (line) emit(job, line);
-    }
+  let output = '';
+  let launchError;
+  child.stdout.setEncoding('utf8');
+  child.stdout.on('data', (text) => { output += text; });
+  const logLines = createInterface({ input: child.stderr, crlfDelay: Infinity });
+  logLines.on('line', (line) => {
+    if (line.trimEnd()) emit(job, line.trimEnd());
   });
-
-  child.on('exit', (code) => {
-    job.done = true;
-    job.code = code;
-    if (code === 0) {
+  child.once('error', (error) => { launchError = error; });
+  child.once('close', (code, signal) => {
+    job.code = code ?? 1;
+    if (launchError) {
+      emit(job, `✗ 无法启动下载进程：${launchError.message}`);
+    } else if (code === 0) {
       try {
-        const m = out.match(/\{[\s\S]*\}/);
-        job.result = m ? JSON.parse(m[0]) : null;
-        emit(job, `✔ 完成：${job.result?.file || ''}`);
-      } catch { emit(job, '✔ 完成'); }
+        const result = JSON.parse(output);
+        if (!result?.ok || typeof result.file !== 'string') throw new Error('缺少输出文件');
+        job.result = result;
+        emit(job, `✔ 完成：${result.file}`);
+      } catch {
+        job.code = 1;
+        emit(job, '✗ 下载进程未返回有效的文件信息');
+      }
     } else {
-      emit(job, `✗ 失败（退出码 ${code}）`);
+      emit(job, `✗ 下载任务失败（${signal || `退出码 ${code}`}）`);
     }
+    job.done = true;
     for (const fn of job.listeners) fn(null);
+    job.listeners.clear();
   });
 
   return id;
@@ -114,24 +104,37 @@ function readBody(req) {
   });
 }
 
+function openExternal(command, args) {
+  return new Promise((resolve, reject) => {
+    const child = spawn(command, args, { detached: true, stdio: 'ignore', windowsHide: true });
+    child.once('error', reject);
+    child.once('spawn', () => {
+      child.unref();
+      resolve();
+    });
+  });
+}
+
 const server = http.createServer(async (req, res) => {
   const url = new URL(req.url, 'http://127.0.0.1');
   const p = url.pathname;
 
   try {
     if (p === '/' || p === '/index.html') {
-      const html = fs.readFileSync(UI, 'utf8');
+      const html = fs.readFileSync(UI, 'utf8').replaceAll('{{PRODUCT_NAME}}', () => metadata.productName);
       res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' });
       return res.end(html);
     }
 
     if (p === '/api/config') {
-      return json(res, 200, { ok: true, ffmpeg: resolveFfmpeg(), downloads: DOWNLOADS, version: '1.0.0' });
+      return json(res, 200, { ok: true, ffmpeg: resolveFfmpeg(), downloads: DOWNLOADS, version: metadata.version });
     }
 
     if (p === '/api/grab' && req.method === 'POST') {
       const body = JSON.parse((await readBody(req)) || '{}');
-      if (!body.url || typeof body.url !== 'string') return json(res, 400, { ok: false, error: '缺少 url' });
+      if (typeof body?.url !== 'string' || !body.url.trim()) {
+        return json(res, 400, { ok: false, error: '请输入歌曲链接' });
+      }
       const format = body.format === 'mp3' ? 'mp3' : 'm4a';
       if (format === 'mp3' && !resolveFfmpeg()) return json(res, 400, { ok: false, error: '未找到 ffmpeg，无法转 mp3' });
       return json(res, 200, { ok: true, jobId: runJob(body.url.trim(), format) });
@@ -147,26 +150,23 @@ const server = http.createServer(async (req, res) => {
       });
       const send = (line) => res.write(`data: ${JSON.stringify(line)}\n\n`);
       for (const l of job.lines) send(l);
-      if (job.done) {
+      const finish = () => {
         res.write(`event: done\ndata: ${JSON.stringify({ code: job.code, result: job.result })}\n\n`);
-        return res.end();
-      }
-      job.listeners.add((line) => {
-        if (line === null) {
-          res.write(`event: done\ndata: ${JSON.stringify({ code: job.code, result: job.result })}\n\n`);
-          res.end();
-        } else send(line);
-      });
-      req.on('close', () => job.listeners.clear());
+        res.end();
+      };
+      if (job.done) return finish();
+      const listener = (line) => line === null ? finish() : send(line);
+      job.listeners.add(listener);
+      res.on('close', () => job.listeners.delete(listener));
       return;
     }
 
     if (p === '/api/reveal' && req.method === 'POST') {
       const { file } = JSON.parse((await readBody(req)) || '{}');
       if (!file || !fs.existsSync(file)) return json(res, 400, { ok: false, error: '文件不存在' });
-      if (process.platform === 'win32') spawn('explorer.exe', ['/select,', file], { detached: true }).unref();
-      else if (process.platform === 'darwin') spawn('open', ['-R', file], { detached: true }).unref();
-      else spawn('xdg-open', [path.dirname(file)], { detached: true }).unref();
+      if (process.platform === 'win32') await openExternal('explorer.exe', ['/select,', file]);
+      else if (process.platform === 'darwin') await openExternal('open', ['-R', file]);
+      else await openExternal('xdg-open', [path.dirname(file)]);
       return json(res, 200, { ok: true });
     }
 
@@ -179,28 +179,34 @@ const server = http.createServer(async (req, res) => {
 
 /* --------------------------------- 启动 --------------------------------- */
 
-const port = FIXED_PORT ?? (await pickPort());
-server.listen(port, '127.0.0.1', () => {
+server.on('error', (error) => {
+  console.error(`启动本地服务失败：${error.message}`);
+  process.exitCode = 1;
+});
+server.listen(PORT, '127.0.0.1', async () => {
   const url = `http://127.0.0.1:${server.address().port}`;
-  console.log(`suno-grab 本地应用已启动: ${url}`);
+  console.log(`${metadata.productName} ${metadata.version} 已启动：${url}`);
   console.log('关闭此窗口即退出。');
   if (!OPEN) return;
   const exe = resolveBrowser();
-  if (exe) {
-    // 独立 profile + 禁用扩展/首次运行：避免把用户日常的扩展和导入流程带进来
-    const instance = createHash('sha256').update(path.resolve(ROOT)).digest('hex').slice(0, 16);
-    spawn(exe, [
-      `--app=${url}`,
-      '--window-size=980,780',
-      `--user-data-dir=${path.join(os.tmpdir(), `suno-grab-app-${instance}`)}`,
-      '--no-first-run',
-      '--no-default-browser-check',
-      '--disable-extensions',
-      '--disable-sync',
-      '--disable-features=msImplicitSignin',
-    ], { detached: true, stdio: 'ignore' }).unref();
-  } else {
-    const cmd = process.platform === 'win32' ? 'explorer.exe' : process.platform === 'darwin' ? 'open' : 'xdg-open';
-    spawn(cmd, [url], { detached: true, stdio: 'ignore' }).unref();
+  try {
+    if (exe) {
+      const instance = createHash('sha256').update(path.resolve(ROOT)).digest('hex').slice(0, 16);
+      await openExternal(exe, [
+        `--app=${url}`,
+        '--window-size=980,780',
+        `--user-data-dir=${path.join(os.tmpdir(), `suno-free-grabber-app-${instance}`)}`,
+        '--no-first-run',
+        '--no-default-browser-check',
+        '--disable-extensions',
+        '--disable-sync',
+        '--disable-features=msImplicitSignin',
+      ]);
+    } else {
+      const cmd = process.platform === 'win32' ? 'explorer.exe' : process.platform === 'darwin' ? 'open' : 'xdg-open';
+      await openExternal(cmd, [url]);
+    }
+  } catch (error) {
+    console.error(`无法自动打开浏览器：${error.message}。请在浏览器打开 ${url}`);
   }
 });

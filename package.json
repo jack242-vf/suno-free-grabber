@@ -1,0 +1,16 @@
+{
+  "name": "suno-free-grabber",
+  "productName": "suno免费端抓取器",
+  "version": "1.0.1",
+  "description": "将自己的 Suno 歌曲保存为本地音频",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "start": "node app/server.mjs --open",
+    "grab": "node suno-free-grabber.mjs",
+    "check": "node --check app/server.mjs && node --check app/paths.mjs && node --check suno-free-grabber.mjs && node --check suno-grab.mjs"
+  }
+}

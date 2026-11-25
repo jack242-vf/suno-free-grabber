@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>suno-grab</title>
+<title>{{PRODUCT_NAME}}</title>
 <style>
   :root {
     --bg: #14161a; --panel: #1c1f26; --line: #2b3038; --fg: #e6e9ef;
@@ -57,7 +57,7 @@
 </head>
 <body>
 <div class="wrap">
-  <h1>suno-grab</h1>
+  <h1>{{PRODUCT_NAME}}</h1>
   <div class="sub">把 Suno 歌曲保存为本地音频 · 无头浏览器提取，不碰登录态</div>
 
   <div class="card">
@@ -117,7 +117,9 @@ async function boot() {
       $('fmt').querySelector('[data-f=m4a]').classList.add('on');
       $('fmt').querySelector('[data-f=mp3]').classList.remove('on');
     }
-  } catch (e) { /* 忽略 */ }
+  } catch {
+    log('✗ 读取应用配置失败，请重新启动。', 'err');
+  }
 }
 
 $('go').addEventListener('click', async () => {
@@ -157,7 +159,12 @@ $('go').addEventListener('click', async () => {
         $('done').classList.add('show');
       }
     });
-    es.onerror = () => { es.close(); busy = false; $('go').disabled = false; };
+    es.onerror = () => {
+      es.close();
+      log('✗ 与本地服务的连接已断开。', 'err');
+      busy = false;
+      $('go').disabled = false;
+    };
   } catch (e) {
     log('✗ ' + e.message, 'err');
     busy = false;
@@ -167,7 +174,17 @@ $('go').addEventListener('click', async () => {
 
 $('reveal').addEventListener('click', async () => {
   if (!lastFile) return;
-  await fetch('/api/reveal', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ file: lastFile }) });
+  try {
+    const response = await fetch('/api/reveal', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ file: lastFile }),
+    });
+    const result = await response.json();
+    if (!result.ok) throw new Error(result.error);
+  } catch (error) {
+    log('✗ 打开文件位置失败：' + error.message, 'err');
+  }
 });
 
 $('url').addEventListener('keydown', (e) => { if (e.key === 'Enter') $('go').click(); });
