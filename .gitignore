@@ -1,4 +1,6 @@
 /downloads/
 /runtime/
 /node_modules/
+/.qa/
+/release/
 /suno-free-grabber-*-windows-x64.zip
