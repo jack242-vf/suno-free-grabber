@@ -22,7 +22,7 @@ const platformSettings = {
   suno: {
     name: 'Suno', kind: 'suno', heading: 'Suno 歌曲', label: 'Suno 歌曲链接',
     placeholder: '粘贴歌曲链接或分享短链',
-    help: '输入 Suno 歌曲页、分享短链或歌曲 ID，在官网查看下载选项。',
+    help: '支持歌曲页、分享短链和歌曲 ID，默认保存为 MP3。',
   },
   qq: {
     name: 'QQ 音乐', kind: 'platform', heading: 'QQ 音乐', label: 'QQ 音乐分享链接',
@@ -51,7 +51,7 @@ function createPanel(tab) {
   const formats = item('formats');
   const download = item('download');
   const official = item('official');
-  const guide = settings.kind !== 'direct';
+  const guide = settings.kind === 'platform';
 
   section.id = `panel-${id}`;
   section.setAttribute('aria-labelledby', tab.id);
@@ -179,11 +179,17 @@ function followJob(jobId) {
       if (line.startsWith('✗') && !failure) failure = line.slice(1).trim();
 
       const size = /^文件进度 (\d+)\/(\d+)$/.exec(line);
+      const chunk = /^分片 (\d+)\/(\d+)$/.exec(line.trim());
       if (size) {
         const received = Number(size[1]);
         const total = Number(size[2]);
         if (total) progress.value = received / total * 100;
         showTask('working', '正在下载', '已接收 ' + (received / 1048576).toFixed(1) + ' MiB。');
+      } else if (chunk) {
+        const done = Number(chunk[1]);
+        const total = Number(chunk[2]);
+        if (total) progress.value = done / total * 100;
+        showTask('working', '正在下载', `已取回 ${done}/${total} 个分片。`);
       } else if (line.startsWith('正在转码 MP3')) {
         progress.removeAttribute('value');
         showTask('working', '正在转码', '正在生成 MP3 文件。');
@@ -239,7 +245,7 @@ async function submitDownload(panel) {
   $('details').open = false;
   $('details').hidden = false;
   progress.removeAttribute('value');
-  showTask('working', '正在下载', '正在读取音频地址…');
+  showTask('working', '正在下载', source.kind === 'suno' ? '正在连接 Suno…' : '正在读取音频地址…');
 
   try {
     const response = await api('/api/grab', {

@@ -1,19 +1,21 @@
 # Suno 音频工具
 
-Windows x64 便携版。可在一个窗口整理授权音频直链，以及 Suno、QQ 音乐和网易云音乐的官方下载入口。
+Windows x64 便携版。可在一个窗口保存自己的 Suno 作品与授权音频，也可打开音乐平台的官方下载入口。
 
 ## 快速开始
 
-1. 在 [GitHub Releases](https://github.com/jack242-vf/suno-free-grabber/releases) 下载 `suno-free-grabber-v1.1.3-windows-x64.zip`，完整解压到有写权限的文件夹。
+1. 在 [GitHub Releases](https://github.com/jack242-vf/suno-free-grabber/releases) 下载 `suno-free-grabber-v1.1.4-windows-x64.zip`，完整解压到有写权限的文件夹。
 2. 双击 `启动.cmd`。程序会在本机启动，并打开 Edge、Chrome 或 Chromium。也可以在浏览器打开启动窗口显示的完整地址。
-3. 在「音频直链」粘贴你有权保存的 HTTP(S) 文件地址。选择「原始音频」或「MP3」，点击「开始下载」。成品位于同一文件夹的 `downloads/`。
-4. Suno、QQ 音乐和网易云音乐的分享链接会打开相应官网。下载选项以对应平台给你的账号显示的内容为准。关闭启动时出现的控制台即可停止本地程序。
+3. 在「Suno」粘贴自己的作品链接（歌曲页、分享短链或歌曲 ID），选择「MP3」或「原始音频」后开始下载。成品位于同一文件夹的 `downloads/`。Suno 歌曲默认转成 MP3。
+4. 音频直链页签可保存你有权保存的 HTTP(S) 文件地址；QQ 音乐和网易云音乐的分享链接会打开相应官网。下载选项以对应平台给你的账号显示的内容为准。关闭启动时出现的控制台即可停止本地程序。
 
 | 输入 | 处理方式 |
 | --- | --- |
-| Suno 歌曲页、分享短链或歌曲 ID | 打开对应作品。在 Suno 的 Library 或 Workspace 中，通过作品菜单使用官方下载。 |
+| Suno 歌曲页、分享短链或歌曲 ID | 下载音频，默认转成 MP3；`--source` 保留原始 M4A 封装。请仅保存自己创作或已获授权的作品。 |
 | QQ 音乐、网易云音乐分享页 | 打开官方页面并在对应客户端查看下载选项。 |
 | 授权的 HTTP(S) 音频文件地址 | 保存原始 MP3、M4A、WAV、FLAC 或 OGG，也可输出 MP3。 |
+
+Suno 下载需要能访问 suno.com。网络需要代理时，命令行可用 `--proxy http://127.0.0.1:7890` 显式指定；不指定时会读取系统代理并实测连通性。
 
 [Suno 官方下载说明](https://help.suno.com/en/articles/2409921)
 
@@ -29,15 +31,16 @@ Windows x64 便携版。可在一个窗口整理授权音频直链，以及 Suno
 
 源码需要 Node.js 22 或更新版本。可以运行 `npm start` 启动，`npm run check` 检查语法，`npm test` 运行回归测试。项目使用 Node.js 内置模块。
 
-便携包自检与处理授权直链的示例：
+便携包自检、下载 Suno 作品和处理授权直链的示例：
 
 ```powershell
 .\runtime\node.exe .\suno-free-grabber.mjs --doctor
+.\runtime\node.exe .\suno-free-grabber.mjs 'https://suno.com/s/你的分享码' --proxy http://127.0.0.1:7890
 .\runtime\node.exe .\suno-free-grabber.mjs 'https://example.com/audio/recording.wav' --mp3
 .\runtime\node.exe .\suno-free-grabber.mjs --file '.\已授权的本地音频.wav' --mp3 -o '.\downloads\歌曲.mp3'
 ```
 
-`--doctor` 检查 Node.js、浏览器和 FFmpeg 路径。将示例网址换成有权下载的实际音频地址。若网络工具把公网域名解析为 Fake-IP，直链校验会拒绝该地址。可以通过官方入口取得文件，再用 `--file` 在本地转码。
+`--doctor` 检查 Node.js、浏览器和 FFmpeg 路径。Suno 歌曲默认输出 MP3，加 `--source` 保留原始 M4A 封装；网络需要代理时用 `--proxy` 指定。将示例网址换成自己的作品或有权下载的实际音频地址。若网络工具把公网域名解析为 Fake-IP，直链校验会拒绝该地址，可以通过官方入口取得文件，再用 `--file` 在本地转码。
 
 ## 随包组件
 

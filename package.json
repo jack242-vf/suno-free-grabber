@@ -1,8 +1,8 @@
 {
   "name": "suno-free-grabber",
   "productName": "Suno 音频工具",
-  "version": "1.1.3",
-  "description": "保存授权音频直链并打开音乐平台的官方下载入口",
+  "version": "1.1.4",
+  "description": "保存自己的 Suno 作品与授权音频，或打开音乐平台的官方下载入口",
   "private": true,
   "type": "module",
   "engines": {
@@ -11,7 +11,7 @@
   "scripts": {
     "start": "node app/server.mjs --open",
     "grab": "node suno-free-grabber.mjs",
-    "check": "node --check app/server.mjs && node --check app/ui.mjs && node --check app/paths.mjs && node --check app/sources.mjs && node --check app/direct-audio.mjs && node --check app/save-audio.mjs && node --check suno-free-grabber.mjs && node --check suno-grab.mjs",
+    "check": "node --check app/server.mjs && node --check app/ui.mjs && node --check app/paths.mjs && node --check app/sources.mjs && node --check app/direct-audio.mjs && node --check app/save-audio.mjs && node --check app/suno-audio.mjs && node --check suno-free-grabber.mjs && node --check suno-grab.mjs",
     "test": "node --test"
   }
 }

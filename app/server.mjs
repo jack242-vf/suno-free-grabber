@@ -5,6 +5,7 @@ import { realpath, stat } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
+import { createInterface } from 'node:readline';
 import { createHash, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
 import metadata from '../package.json' with { type: 'json' };
 import { ROOT, resolveBrowser, resolveFfmpeg } from './paths.mjs';
@@ -27,6 +28,7 @@ if (!Number.isInteger(listenPort) || listenPort < 0 || listenPort > 65535) {
   process.exit(2);
 }
 const downloads = path.join(ROOT, 'downloads');
+const CLI = path.join(ROOT, 'suno-free-grabber.mjs');
 fs.mkdirSync(downloads, { recursive: true });
 const ui = fs.readFileSync(new URL('./ui.html', import.meta.url), 'utf8')
   .replaceAll('{{PRODUCT_NAME}}', () => metadata.productName);
@@ -80,19 +82,62 @@ function startJob(source, format, ffmpeg) {
   const id = randomUUID();
   const job = { lines: [], listeners: new Set(), done: false, result: null, code: 1 };
   jobs.set(id, job);
-  void saveAudio(source.url, { directory: downloads, format, ffmpeg, log: line => emit(job, line) })
-    .then(result => {
-      job.result = result;
-      job.code = 0;
-      emit(job, '✔ 完成：' + path.basename(result.file));
-    })
-    .catch(error => emit(job, '✗ ' + error.message))
-    .finally(() => {
-      job.done = true;
-      for (const listener of job.listeners) listener(null);
-      job.listeners.clear();
-    });
+
+  if (source.kind === 'suno') {
+    runSunoJob(job, source, format, ffmpeg);
+  } else {
+    void saveAudio(source.url, { directory: downloads, format, ffmpeg, log: line => emit(job, line) })
+      .then(result => {
+        job.result = result;
+        job.code = 0;
+        emit(job, '✔ 完成：' + path.basename(result.file));
+      })
+      .catch(error => emit(job, '✗ ' + error.message))
+      .finally(() => {
+        job.done = true;
+        for (const listener of job.listeners) listener(null);
+        job.listeners.clear();
+      });
+  }
   return id;
+}
+
+/**
+ * Suno 歌曲交给命令行入口处理（临时浏览器 + 页面 Service Worker 取分片），
+ * 这里只负责把它的 stderr 日志转成任务日志、把 stdout 的 JSON 结果收回来。
+ */
+function runSunoJob(job, source, format, ffmpeg) {
+  const args = [CLI, source.url, '--json', '-v', format === 'mp3' ? '--mp3' : '--source'];
+  if (ffmpeg) args.push('--ffmpeg', ffmpeg);
+  const child = spawn(process.execPath, args, { cwd: downloads, windowsHide: true });
+  let output = '';
+  let launchError;
+  child.stdout.setEncoding('utf8');
+  child.stdout.on('data', text => { output += text; });
+  createInterface({ input: child.stderr, crlfDelay: Infinity })
+    .on('line', line => { if (line.trimEnd()) emit(job, line.trimEnd()); });
+  child.once('error', error => { launchError = error; });
+  child.once('close', (code, signal) => {
+    job.code = code ?? 1;
+    if (launchError) {
+      emit(job, '✗ 无法启动下载进程：' + launchError.message);
+    } else if (code === 0) {
+      try {
+        const result = JSON.parse(output);
+        if (!result?.ok || typeof result.file !== 'string') throw new Error('缺少输出文件');
+        job.result = result;
+        emit(job, '✔ 完成：' + path.basename(result.file));
+      } catch {
+        job.code = 1;
+        emit(job, '✗ 下载进程未返回有效的文件信息');
+      }
+    } else {
+      emit(job, '✗ 下载失败（' + (signal || '退出码 ' + code) + '）');
+    }
+    job.done = true;
+    for (const listener of job.listeners) listener(null);
+    job.listeners.clear();
+  });
 }
 
 function openExternal(command, args) {
@@ -152,8 +197,8 @@ const server = http.createServer({ headersTimeout: 12_000, requestTimeout: 30_00
     if (p === '/api/grab' && req.method === 'POST') {
       const body = await readBody(req);
       const source = classifySource(body?.url);
-      if (!source) throw fail('请输入有效的 HTTP(S) 音频直链');
-      if (source.kind !== 'direct') return json(res, 422, { ok: false, error: source.message, source });
+      if (!source) throw fail('请输入有效的 HTTP(S) 音频直链或 Suno 歌曲链接');
+      if (source.kind === 'platform') return json(res, 422, { ok: false, error: source.message, source });
       const format = body.format === 'mp3' ? 'mp3' : 'original';
       const ffmpeg = resolveFfmpeg();
       if (format === 'mp3' && !ffmpeg) throw fail('未找到 FFmpeg，无法转成 MP3');
