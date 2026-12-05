@@ -48,3 +48,9 @@ Suno 下载需要能访问 suno.com。网络需要代理时，命令行可用 `-
 - **FFmpeg 9.1 Essentials x64**。运行包附带 Gyan 发行包内的许可证与构建说明，位于 `runtime/FFmpeg-LICENSE.txt` 和 `runtime/FFmpeg-README.txt`。[Gyan 构建及校验值](https://www.gyan.dev/ffmpeg/builds/) · [对应 FFmpeg 源码](https://github.com/FFmpeg/FFmpeg/commit/74e4393595)
 
 如需从源码重打便携包，把上述版本的两个可执行文件和随附许可证放入 `runtime/`。Node.js 发行包中的 `LICENSE` 保存为 `Node-LICENSE.txt`，FFmpeg 发行包中的 `LICENSE` 与 `README.txt` 保存为 `FFmpeg-LICENSE.txt` 与 `FFmpeg-README.txt`。在 Windows PowerShell 运行 `./scripts/package-win.ps1`，脚本会校验组件并在 `release/` 生成实际 ZIP 和 SHA-256 文件。
+
+## 许可证
+
+[MIT](LICENSE) © 2026 张毅 (jack242-vf)
+
+本项目仅用于保存自己创作或已获授权的音频。使用者应自行遵守各音乐平台的服务条款。

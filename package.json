@@ -3,6 +3,7 @@
   "productName": "Suno 音频工具",
   "version": "1.1.4",
   "description": "保存自己的 Suno 作品与授权音频，或打开音乐平台的官方下载入口",
+  "license": "MIT",
   "private": true,
   "type": "module",
   "engines": {
