@@ -24,7 +24,7 @@ if (Test-Path -LiteralPath $target) { throw '该版本 ZIP 已存在，请先将
 if (Test-Path -LiteralPath $stage) { throw '该版本的打包临时目录已存在。' }
 $app = Join-Path $stage 'suno-free-grabber'
 New-Item -ItemType Directory -Path @($stage, $app, (Join-Path $app 'runtime')) | Out-Null
-foreach ($file in @('启动.cmd','README.md','CHANGELOG.md','package.json','suno-free-grabber.mjs','suno-grab.mjs')) {
+foreach ($file in @('启动.cmd','README.md','CHANGELOG.md','LICENSE','package.json','suno-free-grabber.mjs','suno-grab.mjs')) {
   Copy-Item -LiteralPath (Join-Path $root $file) -Destination (Join-Path $app $file)
 }
 Copy-Item -LiteralPath (Join-Path $root 'app') -Destination (Join-Path $app 'app') -Recurse
